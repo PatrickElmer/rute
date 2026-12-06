@@ -73,6 +73,39 @@ Add `data-compute="name"` to an element whose text is a JavaScript expression. I
 
 No manual wiring needed — Rute tracks which bound values each computed expression touches.
 
+### Computed attributes — `data-compute-<attribute>`
+
+To compute an attribute instead of the text, put the expression in a `data-compute-` attribute. The rest of the attribute's name is the attribute that gets set:
+
+```html
+<img data-compute-src="'icons/' + icon + '.svg'">
+<button data-compute-aria-pressed="theme === 'dark'">Dark</button>
+```
+
+The result is written as text, so `false` becomes `"false"`. `null` or `undefined` removes the attribute.
+
+## Effects — `rute.effect(fn)`
+
+`rute.effect(fn)` runs `fn` now, and again whenever a `data-bind` value it read changes. Use it for anything bindings can't express, such as calling a library or setting a style:
+
+```js
+rute.effect(() => {
+  document.body.style.setProperty('--size', size + 'px')
+})
+```
+
+If the page isn't bound yet, the effect waits and runs right after binding. Effects are dropped when the route changes, so a template's script registers its own each time it loads.
+
+## Static pages — `<rute static>`
+
+To use the bindings without routing, add `static` to the root. Rute then binds the root's existing content in place: it fetches nothing and ignores hash changes, so the hash can be an ordinary anchor.
+
+```html
+<main id="rute" static>
+  <input data-bind="name"> <p>Hello, <span data-bind="name"></span>!</p>
+</main>
+```
+
 ## How state is stored
 
 Each bound value is saved under a route-scoped key:
@@ -83,9 +116,11 @@ rute_hash_<current-hash>_<name>
 
 This means the same `data-bind="name"` on two different routes holds two independent values.
 
+On a static page the key uses the path instead of the hash: `rute_page_<pathname>_<name>`.
+
 ## Notes & limitations
 
 - Routing depends on `fetch()`, which browsers block for local files opened via `file://`. Serve the folder over HTTP (e.g. `python3 -m http.server`) during development.
-- `data-compute` expressions run through `eval`, so keep them simple and trusted.
+- `data-compute` and `data-compute-*` expressions run through `eval`, so keep them simple and trusted.
 - Bindings work best with scalar values (strings, numbers, booleans) — arrays and objects are stored fine but won't render usefully as text.
 - There's no build step, virtual DOM, or component model — it's a small utility for simple, mostly-static multi-page sites that need a bit of shared reactive state.

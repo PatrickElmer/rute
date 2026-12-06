@@ -329,7 +329,139 @@ QUnit.module('data-compute', () => {
     })
     assert.strictEqual(errors.length, 1)
     assert.strictEqual(root.querySelector('p').textContent, 'Still here')
-    assert.strictEqual(rute._tmpElement, null, 'tracking element is restored')
+    assert.strictEqual(rute._tracking, null, 'tracking is restored')
+  })
+})
+
+QUnit.module('data-compute-*', () => {
+  QUnit.test('sets the attribute and re-evaluates it', async assert => {
+    const root = await go('attr', '<input data-bind="url" value="a.svg"><img data-compute-src="url">')
+    const img = root.querySelector('img')
+    assert.strictEqual(img.getAttribute('src'), 'a.svg')
+    globalThis.url = 'b.svg'
+    assert.strictEqual(img.getAttribute('src'), 'b.svg')
+  })
+
+  QUnit.test('writes booleans as text and removes null', async assert => {
+    const root = await go(
+      'attr',
+      '<span hidden data-bind="isOpen">false</span>' +
+        `<div data-compute-aria-expanded="isOpen" data-compute-hidden="isOpen ? null : ''"></div>`
+    )
+    const div = root.querySelector('div')
+    assert.strictEqual(div.getAttribute('aria-expanded'), 'false')
+    assert.strictEqual(div.getAttribute('hidden'), '')
+    globalThis.isOpen = true
+    assert.strictEqual(div.getAttribute('aria-expanded'), 'true')
+    assert.false(div.hasAttribute('hidden'))
+  })
+
+  QUnit.test('logs errors in expressions without breaking the page', async assert => {
+    let root
+    const errors = await captureErrors(async () => {
+      root = await go('broken', '<p>Still here</p><img data-compute-src="doesNotExist + 1">')
+    })
+    assert.strictEqual(errors.length, 1)
+    assert.strictEqual(root.querySelector('p').textContent, 'Still here')
+  })
+})
+
+QUnit.module('effect', () => {
+  QUnit.test('runs now and again when a value it read changes', async assert => {
+    await go('fx', '<span data-bind="count">1</span>')
+    const seen = []
+    rute.effect(() => seen.push(globalThis.count))
+    globalThis.count = 2
+    assert.deepEqual(seen, [1, 2])
+  })
+
+  QUnit.test('waits until the page is bound', async assert => {
+    rute.reset()
+    const seen = []
+    rute.effect(() => seen.push(globalThis.count))
+    assert.deepEqual(seen, [], 'not run before binding')
+    await go('fx', '<span data-bind="count">7</span>')
+    assert.deepEqual(seen, [7])
+  })
+
+  QUnit.test('is dropped when the route changes', async assert => {
+    await go('fx', '<span data-bind="count">1</span>')
+    const seen = []
+    rute.effect(() => seen.push(globalThis.count))
+    await go('other', '<p>Other</p>')
+    await go('fx')
+    globalThis.count = 5
+    assert.deepEqual(seen, [1])
+  })
+})
+
+QUnit.module('static', () => {
+  // A second instance with its own root; the names avoid clashing with `rute`
+  function staticRute() {
+    const root = document.createElement('div')
+    root.setAttribute('static', '')
+    root.innerHTML =
+      '<input data-bind="__ruteStatic" value="Ada"><span data-bind="__ruteStatic"></span>'
+    return new Rute(root)
+  }
+  const key = () => `rute_page_${location.pathname}___ruteStatic`
+
+  QUnit.test('reads the static attribute', assert => {
+    assert.true(staticRute().static)
+    assert.false(new Rute(document.createElement('div')).static)
+  })
+
+  QUnit.test('binds the root in place without fetching', async assert => {
+    const r = staticRute()
+    const input = r.root.querySelector('input')
+    try {
+      await r.init()
+      assert.deepEqual(requests, [])
+      assert.strictEqual(r.root.querySelector('input'), input, 'same element')
+      assert.strictEqual(r.root.querySelector('span').textContent, 'Ada')
+      globalThis.__ruteStatic = 'Grace'
+      assert.strictEqual(input.value, 'Grace')
+    } finally {
+      r.reset()
+    }
+  })
+
+  QUnit.test('stores values by path, whatever the hash', async assert => {
+    const r = staticRute()
+    try {
+      history.replaceState(null, '', '#section')
+      await r.init()
+      assert.strictEqual(localStorage.getItem(key()), '"Ada"')
+    } finally {
+      r.reset()
+    }
+  })
+
+  QUnit.test('ignores later hash changes', async assert => {
+    const r = staticRute()
+    try {
+      await r.init()
+      globalThis.__ruteStatic = 'Grace'
+      history.replaceState(null, '', '#/about')
+      await r.init()
+      assert.deepEqual(requests, [])
+      assert.strictEqual(r.root.querySelector('span').textContent, 'Grace')
+    } finally {
+      r.reset()
+    }
+  })
+
+  QUnit.test('runs effects registered before binding', async assert => {
+    const r = staticRute()
+    const seen = []
+    try {
+      r.effect(() => seen.push(globalThis.__ruteStatic))
+      await r.init()
+      globalThis.__ruteStatic = 'Grace'
+      assert.deepEqual(seen, ['Ada', 'Grace'])
+    } finally {
+      r.reset()
+    }
   })
 })
 
